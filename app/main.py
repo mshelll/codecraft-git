@@ -107,6 +107,57 @@ def cmd_hash_object(flag: str, filepath: str):
     print(sha)
 
 
+def read_tree(sha: str) -> list[dict]:
+    """
+    Parse a tree object and return a list of entries.
+
+    After zlib-decompression, a tree object looks like:
+        tree <size>\0<mode> <name>\0<20-byte-sha><mode> <name>\0<20-byte-sha>...
+
+    Each entry:
+        <mode> <name>\0<20_byte_sha>
+        - mode  : "100644" (blob) or "040000" (tree/dir)
+        - name  : filename or dirname (no slashes)
+        - \0    : null byte separator
+        - sha   : raw 20 bytes (not hex!) — we convert with .hex()
+    """
+    _obj_type, data = read_object(sha)
+
+    entries = []
+    i = 0
+    while i < len(data):
+        # Read "<mode> <name>" up to the null byte
+        null_idx = data.index(b"\x00", i)
+        mode_name = data[i:null_idx].decode()
+        mode, name = mode_name.split(" ", 1)
+
+        # The next 20 bytes are the binary SHA-1
+        sha_bytes = data[null_idx + 1 : null_idx + 21]
+        entry_sha = sha_bytes.hex()
+
+        entries.append({"mode": mode, "name": name, "sha": entry_sha})
+        i = null_idx + 21  # move past null + 20-byte sha
+
+    return entries
+
+
+def cmd_ls_tree(flag: str, sha: str):
+    """
+    git ls-tree: list the contents of a tree object.
+
+    --name-only  print only file/dir names (alphabetical, as stored by git)
+    """
+    entries = read_tree(sha)
+
+    for entry in entries:
+        if flag == "--name-only":
+            print(entry["name"])
+        else:
+            # Full format: "<mode> <type> <sha>\t<name>"
+            obj_type = "tree" if entry["mode"] == "40000" else "blob"
+            print(f"{entry['mode']} {obj_type} {entry['sha']}\t{entry['name']}")
+
+
 def cmd_cat_file(flag: str, sha: str):
     """
     git cat-file: inspect a stored git object.
@@ -132,6 +183,10 @@ def main():
         flag = sys.argv[2]
         sha  = sys.argv[3]
         cmd_cat_file(flag, sha)
+    elif command == "ls-tree":
+        flag = sys.argv[2]
+        sha  = sys.argv[3]
+        cmd_ls_tree(flag, sha)
     elif command == "hash-object":
         flag     = sys.argv[2]
         filepath = sys.argv[3]
