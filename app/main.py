@@ -2,6 +2,7 @@ import sys
 import os
 import zlib
 import hashlib
+import time
 
 
 # ─── Git Object Helpers ───────────────────────────────────────────────────────
@@ -221,6 +222,41 @@ def cmd_ls_tree(flag: str, sha: str):
             print(f"{entry['mode']} {obj_type} {entry['sha']}\t{entry['name']}")
 
 
+def cmd_commit_tree(tree_sha: str, parent_sha: str | None, message: str) -> str:
+    """
+    git commit-tree: create a commit object pointing to a tree.
+
+    A commit object (after decompression) looks like:
+        commit <size>\0tree <tree_sha>\n
+        parent <parent_sha>\n          ← omitted for the very first commit
+        author <name> <email> <timestamp> <tz>\n
+        committer <name> <email> <timestamp> <tz>\n
+        \n
+        <message>\n
+
+    The SHAs here are 40-char hex (unlike tree entries which use 20 raw bytes).
+    Timestamp is seconds since Unix epoch + timezone offset (e.g. "+0000").
+    """
+    author    = "Author <author@example.com>"
+    timestamp = f"{int(time.time())} +0000"
+
+    # Build the commit content line by line
+    lines = []
+    lines.append(f"tree {tree_sha}")
+    if parent_sha:
+        lines.append(f"parent {parent_sha}")
+    lines.append(f"author {author} {timestamp}")
+    lines.append(f"committer {author} {timestamp}")
+    lines.append("")          # blank line separating metadata from message
+    lines.append(message)
+
+    content = "\n".join(lines) + "\n"
+
+    sha = write_object("commit", content.encode())
+    print(sha)
+    return sha
+
+
 def cmd_cat_file(flag: str, sha: str):
     """
     git cat-file: inspect a stored git object.
@@ -252,6 +288,23 @@ def main():
         cmd_ls_tree(flag, sha)
     elif command == "write-tree":
         cmd_write_tree()
+    elif command == "commit-tree":
+        # Usage: commit-tree <tree_sha> [-p <parent_sha>] -m <message>
+        tree_sha   = sys.argv[2]
+        args       = sys.argv[3:]
+        parent_sha = None
+        message    = None
+        i = 0
+        while i < len(args):
+            if args[i] == "-p":
+                parent_sha = args[i + 1]
+                i += 2
+            elif args[i] == "-m":
+                message = args[i + 1]
+                i += 2
+            else:
+                i += 1
+        cmd_commit_tree(tree_sha, parent_sha, message)
     elif command == "hash-object":
         flag     = sys.argv[2]
         filepath = sys.argv[3]
