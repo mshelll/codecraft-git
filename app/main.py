@@ -141,6 +141,69 @@ def read_tree(sha: str) -> list[dict]:
     return entries
 
 
+def build_tree(directory: str) -> str:
+    """
+    Recursively snapshot a directory into git tree objects, returning the SHA.
+
+    For each entry in the directory (sorted alphabetically):
+      - If it's a file  → create a blob object, record mode "100644"
+      - If it's a dir   → recurse, create a sub-tree, record mode "40000"
+
+    Then pack all entries into a tree object body:
+        <mode> <name>\0<20-byte-binary-sha>  (repeated, no separators)
+
+    Finally write that as a "tree" object and return its SHA.
+
+    Mode cheat-sheet:
+        100644  regular file
+        100755  executable file
+        40000   directory (git omits the leading zero in the stored mode)
+        120000  symbolic link
+    """
+    entries = []
+
+    for name in sorted(os.listdir(directory)):
+        if name == ".git":
+            continue  # never include git's own metadata
+
+        full_path = os.path.join(directory, name)
+
+        if os.path.isfile(full_path):
+            with open(full_path, "rb") as f:
+                content = f.read()
+            sha = write_object("blob", content)
+            mode = "100644"
+
+        elif os.path.isdir(full_path):
+            sha = build_tree(full_path)   # recurse into sub-directory
+            mode = "40000"
+
+        else:
+            continue  # skip symlinks, devices, etc. for now
+
+        # Store sha as raw 20 bytes (not hex) — that's the tree wire format
+        entries.append((mode, name, bytes.fromhex(sha)))
+
+    # Build the tree body: concatenation of all entries
+    body = b"".join(
+        f"{mode} {name}\x00".encode() + sha_bytes
+        for mode, name, sha_bytes in entries
+    )
+
+    return write_object("tree", body)
+
+
+def cmd_write_tree():
+    """
+    git write-tree: snapshot the entire working directory as a tree object.
+
+    Prints the 40-char SHA of the root tree object.
+    We treat every file in the working directory as "staged".
+    """
+    sha = build_tree(".")
+    print(sha)
+
+
 def cmd_ls_tree(flag: str, sha: str):
     """
     git ls-tree: list the contents of a tree object.
@@ -187,6 +250,8 @@ def main():
         flag = sys.argv[2]
         sha  = sys.argv[3]
         cmd_ls_tree(flag, sha)
+    elif command == "write-tree":
+        cmd_write_tree()
     elif command == "hash-object":
         flag     = sys.argv[2]
         filepath = sys.argv[3]
